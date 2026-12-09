@@ -16,3 +16,21 @@ export function formatTime(totalSeconds) {
   const seconds = String(safeSeconds % 60).padStart(2, "0");
   return `${minutes}:${seconds}`;
 }
+
+export function distanceSq(ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  return dx * dx + dy * dy;
+}
+
+export function circlesOverlap(ax, ay, ar, bx, by, br) {
+  const radiusSum = ar + br;
+  return distanceSq(ax, ay, bx, by) <= radiusSum * radiusSum;
+}
+
+export function normalizeAngle(angle) {
+  let a = angle;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}

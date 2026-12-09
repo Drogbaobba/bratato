@@ -5,6 +5,7 @@ export const CONFIG = {
   WORLD_HEIGHT: 3600,
   MAX_WEAPONS: 6,
   MAX_PASSIVES: 6,
+  BASE_PICKUP_RANGE: 95,
   MAX_DELTA_SECONDS: 0.05,
   STORAGE_KEY: "last_shift_save_v1",
   SAVE_VERSION: 1

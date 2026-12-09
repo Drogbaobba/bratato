@@ -1,6 +1,12 @@
 import { CONFIG } from "../data/config.js";
 import { getCharacterById } from "../data/characters.js";
-import { clamp, formatTime } from "../utils/math.js";
+import { Player } from "../entities/Player.js";
+import { Projectile } from "../entities/Projectile.js";
+import { RingEffect } from "../entities/Effect.js";
+import { CombatSystem } from "../systems/CombatSystem.js";
+import { RenderSystem } from "../systems/RenderSystem.js";
+import { SpawnSystem } from "../systems/SpawnSystem.js";
+import { circlesOverlap, clamp, formatTime } from "../utils/math.js";
 import { Camera } from "./Camera.js";
 
 export class Game {
@@ -18,12 +24,23 @@ export class Game {
       CONFIG.WORLD_HEIGHT
     );
 
+    this.spawnSystem = new SpawnSystem();
+    this.combatSystem = new CombatSystem();
+    this.renderSystem = new RenderSystem();
+
     this.state = "menu";
     this.selectedCharacterId = "unemployed";
     this.lastTimestamp = 0;
     this.rafId = null;
 
     this.run = null;
+    this.enemies = [];
+    this.projectiles = [];
+    this.groundZones = [];
+    this.pickups = [];
+    this.effects = [];
+    this.shakeTimer = 0;
+
     this.hudRefs = {
       hpFill: document.getElementById("hud-hp-fill"),
       hpText: document.getElementById("hud-hp-text"),
@@ -55,26 +72,28 @@ export class Game {
     const character = getCharacterById(characterId || this.selectedCharacterId);
     this.selectedCharacterId = character.id;
 
+    this.spawnSystem.reset();
+    this.combatSystem.reset();
+
+    const player = new Player(character, {});
     this.run = {
       elapsed: 0,
       kills: 0,
+      earnedCurrency: 0,
       xp: 0,
       xpToNext: 10,
       level: 1,
-      player: {
-        x: CONFIG.WORLD_WIDTH / 2,
-        y: CONFIG.WORLD_HEIGHT / 2,
-        radius: 22,
-        facingX: 1,
-        hp: character.stats.maxHp,
-        maxHp: character.stats.maxHp,
-        moveSpeed: character.stats.moveSpeed,
-        color: character.color,
-        walkCycle: 0
-      }
+      player
     };
 
-    this.camera.follow(this.run.player.x, this.run.player.y);
+    this.enemies = [];
+    this.projectiles = [];
+    this.groundZones = [];
+    this.pickups = [];
+    this.effects = [];
+    this.shakeTimer = 0;
+
+    this.camera.follow(player.x, player.y);
     this.state = "playing";
     this.screenManager.showScreen("playing");
     this.updateHud();
@@ -99,6 +118,11 @@ export class Game {
 
   quitToMenu() {
     this.run = null;
+    this.enemies = [];
+    this.projectiles = [];
+    this.groundZones = [];
+    this.pickups = [];
+    this.effects = [];
     this.state = "menu";
     this.input.resetJoystick();
     this.screenManager.showScreen("menu");
@@ -109,30 +133,95 @@ export class Game {
       return;
     }
 
-    this.run.elapsed += dt;
     const player = this.run.player;
-    const move = this.input.getMoveVector();
-
-    if (move.x !== 0 || move.y !== 0) {
-      player.x = clamp(
-        player.x + move.x * player.moveSpeed * dt,
-        player.radius,
-        CONFIG.WORLD_WIDTH - player.radius
-      );
-      player.y = clamp(
-        player.y + move.y * player.moveSpeed * dt,
-        player.radius,
-        CONFIG.WORLD_HEIGHT - player.radius
-      );
-      if (Math.abs(move.x) > 0.05) {
-        player.facingX = move.x >= 0 ? 1 : -1;
-      }
-      player.walkCycle += dt * 12;
-    } else {
-      player.walkCycle = 0;
+    this.run.elapsed += dt;
+    if (this.shakeTimer > 0) {
+      this.shakeTimer = Math.max(0, this.shakeTimer - dt);
     }
 
+    // 1. 플레이어 이동 및 카메라 추적
+    player.update(dt, this.input.getMoveVector());
     this.camera.follow(player.x, player.y);
+
+    // 2. 적 생성 및 추적/패턴 AI
+    this.spawnSystem.update(dt, this.run.elapsed, player, this.enemies);
+
+    const enemyCallbacks = {
+      spawnEnemyProjectile: (x, y, angle, speed, damage, color, radius = 6) => {
+        this.projectiles.push(
+          new Projectile({
+            x,
+            y,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed,
+            radius,
+            damage,
+            color,
+            isEnemy: true,
+            life: 2.5
+          })
+        );
+      },
+      triggerBombExplosion: (x, y, radius, damage) => {
+        this.effects.push(new RingEffect({ x, y, maxRadius: radius, color: "#bef264", duration: 0.35 }));
+        if (circlesOverlap(x, y, radius, player.x, player.y, player.radius)) {
+          const dealt = player.takeDamage(damage);
+          if (dealt > 0) {
+            this.combatSystem.spawnHitEffects(this.effects, player.x, player.y, dealt, "#ef476f", true);
+            this.shakeTimer = 0.2;
+          }
+        }
+      }
+    };
+
+    for (const enemy of this.enemies) {
+      enemy.update(dt, player, enemyCallbacks);
+    }
+
+    // 3. 자동 공격 및 투사체/장판/충돌 판정
+    this.combatSystem.updateWeapons(
+      dt,
+      player,
+      this.enemies,
+      this.projectiles,
+      this.groundZones,
+      this.effects
+    );
+    this.combatSystem.updateProjectilesAndZones(
+      dt,
+      player,
+      this.enemies,
+      this.projectiles,
+      this.groundZones,
+      this.effects,
+      () => {
+        this.shakeTimer = 0.16;
+      }
+    );
+
+    // 4. 적 사망 정리 및 이펙트 갱신
+    const aliveEnemies = [];
+    for (const enemy of this.enemies) {
+      if (enemy.dead) {
+        this.run.kills += 1;
+      } else {
+        aliveEnemies.push(enemy);
+      }
+    }
+    this.enemies = aliveEnemies;
+    this.projectiles = this.projectiles.filter((p) => !p.dead);
+    this.groundZones = this.groundZones.filter((z) => !z.dead);
+
+    for (const fx of this.effects) {
+      fx.update(dt);
+    }
+    this.effects = this.effects.filter((fx) => !fx.dead);
+
+    if (player.hp <= 0) {
+      this.quitToMenu();
+      return;
+    }
+
     this.updateHud();
   }
 
@@ -150,86 +239,18 @@ export class Game {
     this.hudRefs.level.textContent = `LV ${level}`;
     this.hudRefs.timer.textContent = formatTime(elapsed);
     this.hudRefs.kills.textContent = String(kills);
-    this.hudRefs.currency.textContent = String(this.storage.getCurrency());
+    this.hudRefs.currency.textContent = String(this.storage.getCurrency() + this.run.earnedCurrency);
   }
 
   render() {
-    const ctx = this.ctx;
-    ctx.clearRect(0, 0, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT);
-    this.renderRuinedCityBackground(ctx);
-
-    if (!this.run) {
-      return;
-    }
-
-    this.renderPlayer(ctx, this.run.player);
-  }
-
-  renderRuinedCityBackground(ctx) {
-    ctx.fillStyle = "#262b36";
-    ctx.fillRect(0, 0, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT);
-
-    const tileSize = 120;
-    const offsetX = -(this.camera.x % tileSize);
-    const offsetY = -(this.camera.y % tileSize);
-
-    ctx.strokeStyle = "#313847";
-    ctx.lineWidth = 2;
-
-    for (let x = offsetX; x < CONFIG.CANVAS_WIDTH; x += tileSize) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, CONFIG.CANVAS_HEIGHT);
-      ctx.stroke();
-    }
-
-    for (let y = offsetY; y < CONFIG.CANVAS_HEIGHT; y += tileSize) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(CONFIG.CANVAS_WIDTH, y);
-      ctx.stroke();
-    }
-
-    // 전장 외곽선 표시
-    ctx.save();
-    ctx.translate(-this.camera.x, -this.camera.y);
-    ctx.strokeStyle = "#ef476f";
-    ctx.lineWidth = 6;
-    ctx.strokeRect(0, 0, CONFIG.WORLD_WIDTH, CONFIG.WORLD_HEIGHT);
-    ctx.restore();
-  }
-
-  renderPlayer(ctx, player) {
-    const screenX = player.x - this.camera.x;
-    const screenY = player.y - this.camera.y;
-    const bob = Math.sin(player.walkCycle) * 3;
-
-    ctx.save();
-    ctx.translate(screenX, screenY);
-
-    // 그림자
-    ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
-    ctx.beginPath();
-    ctx.ellipse(0, player.radius + 2, 18, 8, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // 몸체 (브로타토풍 굵은 외곽선)
-    ctx.fillStyle = player.color;
-    ctx.strokeStyle = "#090b10";
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.arc(0, bob, player.radius, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // 눈
-    const eyeOffsetX = player.facingX * 6;
-    ctx.fillStyle = "#090b10";
-    ctx.beginPath();
-    ctx.arc(eyeOffsetX - 5, bob - 3, 3.2, 0, Math.PI * 2);
-    ctx.arc(eyeOffsetX + 5, bob - 3, 3.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.restore();
+    this.renderSystem.render(this.ctx, this.camera, {
+      run: this.run,
+      enemies: this.enemies,
+      projectiles: this.projectiles,
+      groundZones: this.groundZones,
+      pickups: this.pickups,
+      effects: this.effects,
+      shakeTimer: this.shakeTimer
+    });
   }
 }

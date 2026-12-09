@@ -1,0 +1,158 @@
+export const ENEMIES = {
+  // 일반 적 4종 (감염자 / 돌연변이 / 적대적 생존자 / 고장 난 기계)
+  infected_walker: {
+    id: "infected_walker",
+    name: "배회 감염자",
+    category: "normal",
+    faction: "감염자",
+    ai: "chase",
+    radius: 17,
+    color: "#7dd35f",
+    eyeColor: "#ef476f",
+    hp: 26,
+    speed: 88,
+    damage: 9,
+    xpValue: 3,
+    currencyChance: 0.18,
+    currencyAmount: 1,
+    weight: 45
+  },
+  mutant_runner: {
+    id: "mutant_runner",
+    name: "광폭 돌연변이",
+    category: "normal",
+    faction: "돌연변이",
+    ai: "runner",
+    radius: 15,
+    color: "#c084fc",
+    eyeColor: "#fde047",
+    hp: 19,
+    speed: 148,
+    damage: 11,
+    xpValue: 4,
+    currencyChance: 0.22,
+    currencyAmount: 1,
+    weight: 30
+  },
+  hostile_scavenger: {
+    id: "hostile_scavenger",
+    name: "적대적 약탈자",
+    category: "normal",
+    faction: "적대적 생존자",
+    ai: "ranged",
+    radius: 18,
+    color: "#fb923c",
+    eyeColor: "#090b10",
+    hp: 30,
+    speed: 78,
+    damage: 10,
+    preferredRange: 250,
+    shootCooldown: 2.3,
+    projectileSpeed: 290,
+    projectileDamage: 10,
+    xpValue: 5,
+    currencyChance: 0.3,
+    currencyAmount: 2,
+    weight: 18
+  },
+  broken_drone: {
+    id: "broken_drone",
+    name: "고장 난 경비봇",
+    category: "normal",
+    faction: "고장 난 기계",
+    ai: "chase",
+    radius: 23,
+    color: "#64748b",
+    eyeColor: "#f43f5e",
+    hp: 62,
+    speed: 62,
+    damage: 15,
+    xpValue: 7,
+    currencyChance: 0.4,
+    currencyAmount: 2,
+    weight: 16
+  },
+
+  // 특수 적 2종
+  volatile_infected: {
+    id: "volatile_infected",
+    name: "팽창 감염자",
+    category: "special",
+    faction: "감염자",
+    ai: "bomber",
+    radius: 21,
+    color: "#bef264",
+    eyeColor: "#dc2626",
+    hp: 46,
+    speed: 102,
+    damage: 12,
+    explodeRange: 72,
+    explodeRadius: 88,
+    explodeDamage: 24,
+    xpValue: 10,
+    currencyChance: 0.55,
+    currencyAmount: 3,
+    weight: 10
+  },
+  overload_turret_bot: {
+    id: "overload_turret_bot",
+    name: "과부하 포격기계",
+    category: "special",
+    faction: "고장 난 기계",
+    ai: "spread_shooter",
+    radius: 25,
+    color: "#475569",
+    eyeColor: "#38bdf8",
+    hp: 95,
+    speed: 58,
+    damage: 14,
+    preferredRange: 300,
+    shootCooldown: 2.7,
+    projectileSpeed: 280,
+    projectileDamage: 12,
+    xpValue: 14,
+    currencyChance: 0.65,
+    currencyAmount: 4,
+    weight: 8
+  },
+
+  // 중간 보스 1종
+  mutant_juggernaut: {
+    id: "mutant_juggernaut",
+    name: "변이 거수",
+    category: "miniboss",
+    faction: "돌연변이",
+    ai: "miniboss",
+    radius: 40,
+    color: "#a855f7",
+    eyeColor: "#fef08a",
+    hp: 950,
+    speed: 96,
+    damage: 22,
+    xpValue: 75,
+    currencyChance: 1.0,
+    currencyAmount: 25
+  },
+
+  // 최종 보스 1종
+  overseer_mech: {
+    id: "overseer_mech",
+    name: "통제국 최종 병기",
+    category: "boss",
+    faction: "고장 난 기계",
+    ai: "final_boss",
+    radius: 50,
+    color: "#e11d48",
+    eyeColor: "#fde047",
+    hp: 2600,
+    speed: 88,
+    damage: 28,
+    xpValue: 150,
+    currencyChance: 1.0,
+    currencyAmount: 80
+  }
+};
+
+export function getEnemyDef(id) {
+  return ENEMIES[id] || ENEMIES.infected_walker;
+}
