@@ -16,16 +16,19 @@ export class ScreenManager {
 
     if (name === "playing") {
       this.hud.classList.remove("hidden");
+      this.hud.setAttribute("aria-hidden", "false");
       return;
     }
 
     if (name === "pause" || name === "levelup" || name === "result") {
       this.hud.classList.remove("hidden");
+      this.hud.setAttribute("aria-hidden", "true");
       this.screens[name]?.classList.add("active");
       return;
     }
 
     this.hud.classList.add("hidden");
+    this.hud.setAttribute("aria-hidden", "true");
     this.screens[name]?.classList.add("active");
   }
 }
