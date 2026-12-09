@@ -34,6 +34,12 @@
 
           <div class="hud-center">
             <div id="hud-timer" class="timer-badge">00:00</div>
+            <div id="hud-boss-bar" class="boss-bar-wrap hidden">
+              <span id="hud-boss-name" class="boss-name">보스</span>
+              <div class="bar-track boss-track">
+                <div id="hud-boss-fill" class="bar-fill boss-fill"></div>
+              </div>
+            </div>
           </div>
 
           <div class="hud-right">
@@ -44,6 +50,19 @@
             <button id="btn-pause" class="icon-btn" type="button" aria-label="일시 정지">II</button>
           </div>
         </div>
+
+        <div class="hud-slots-row">
+          <div class="slot-group">
+            <span class="slot-group-label">무기</span>
+            <div id="hud-weapons" class="slot-list"></div>
+          </div>
+          <div class="slot-group">
+            <span class="slot-group-label">패시브</span>
+            <div id="hud-passives" class="slot-list"></div>
+          </div>
+        </div>
+
+        <div id="hud-banner" class="hud-banner hidden"></div>
 
         <!-- 모바일 가상 조이스틱 표시 영역 -->
         <div id="joystick-zone" class="joystick-zone">
@@ -85,6 +104,15 @@
           <div class="panel-footer">
             <button id="btn-start-run" class="btn btn-primary" type="button">출격하기</button>
           </div>
+        </div>
+      </section>
+
+      <!-- 레벨업 선택 화면 -->
+      <section id="screen-levelup" class="screen overlay-dark">
+        <div class="panel wide-panel">
+          <h2>LEVEL UP!</h2>
+          <p id="levelup-subtitle" class="subtitle">강화 항목을 선택하세요.</p>
+          <div id="levelup-choices" class="choice-grid"></div>
         </div>
       </section>
 

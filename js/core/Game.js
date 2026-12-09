@@ -1,12 +1,16 @@
 import { CONFIG } from "../data/config.js";
 import { getCharacterById } from "../data/characters.js";
+import { RingEffect } from "../entities/Effect.js";
 import { Player } from "../entities/Player.js";
 import { Projectile } from "../entities/Projectile.js";
-import { RingEffect } from "../entities/Effect.js";
 import { CombatSystem } from "../systems/CombatSystem.js";
+import { DropSystem } from "../systems/DropSystem.js";
+import { ProgressionSystem } from "../systems/ProgressionSystem.js";
 import { RenderSystem } from "../systems/RenderSystem.js";
 import { SpawnSystem } from "../systems/SpawnSystem.js";
-import { circlesOverlap, clamp, formatTime } from "../utils/math.js";
+import { HudRenderer } from "../ui/HudRenderer.js";
+import { LevelUpModal } from "../ui/LevelUpModal.js";
+import { circlesOverlap } from "../utils/math.js";
 import { Camera } from "./Camera.js";
 
 export class Game {
@@ -26,7 +30,14 @@ export class Game {
 
     this.spawnSystem = new SpawnSystem();
     this.combatSystem = new CombatSystem();
+    this.dropSystem = new DropSystem();
+    this.progressionSystem = new ProgressionSystem();
     this.renderSystem = new RenderSystem();
+    this.hudRenderer = new HudRenderer();
+    this.levelUpModal = new LevelUpModal(
+      document.getElementById("levelup-choices"),
+      document.getElementById("levelup-subtitle")
+    );
 
     this.state = "menu";
     this.selectedCharacterId = "unemployed";
@@ -40,16 +51,7 @@ export class Game {
     this.pickups = [];
     this.effects = [];
     this.shakeTimer = 0;
-
-    this.hudRefs = {
-      hpFill: document.getElementById("hud-hp-fill"),
-      hpText: document.getElementById("hud-hp-text"),
-      xpFill: document.getElementById("hud-xp-fill"),
-      level: document.getElementById("hud-level"),
-      timer: document.getElementById("hud-timer"),
-      kills: document.getElementById("hud-kills"),
-      currency: document.getElementById("hud-currency")
-    };
+    this.pendingLevelUps = 0;
   }
 
   startLoop() {
@@ -81,7 +83,7 @@ export class Game {
       kills: 0,
       earnedCurrency: 0,
       xp: 0,
-      xpToNext: 10,
+      xpToNext: this.progressionSystem.getXpNeededForLevel(1),
       level: 1,
       player
     };
@@ -92,11 +94,13 @@ export class Game {
     this.pickups = [];
     this.effects = [];
     this.shakeTimer = 0;
+    this.pendingLevelUps = 0;
 
     this.camera.follow(player.x, player.y);
     this.state = "playing";
     this.screenManager.showScreen("playing");
-    this.updateHud();
+    this.hudRenderer.showBanner("폐허가 된 도시 — 생존을 시작하세요!", "wave");
+    this.hudRenderer.update(this.run, this.storage.getCurrency(), this.enemies);
   }
 
   pause() {
@@ -123,9 +127,51 @@ export class Game {
     this.groundZones = [];
     this.pickups = [];
     this.effects = [];
+    this.pendingLevelUps = 0;
     this.state = "menu";
     this.input.resetJoystick();
     this.screenManager.showScreen("menu");
+  }
+
+  checkLevelUpQueue() {
+    if (!this.run) return;
+    while (this.run.xp >= this.run.xpToNext) {
+      this.run.xp -= this.run.xpToNext;
+      this.run.level += 1;
+      this.run.xpToNext = this.progressionSystem.getXpNeededForLevel(this.run.level);
+      this.pendingLevelUps += 1;
+    }
+
+    if (this.pendingLevelUps > 0 && this.state === "playing") {
+      this.openNextLevelUpModal();
+    }
+  }
+
+  openNextLevelUpModal() {
+    if (!this.run || this.pendingLevelUps <= 0) {
+      this.state = "playing";
+      this.screenManager.showScreen("playing");
+      return;
+    }
+
+    this.pendingLevelUps -= 1;
+    this.state = "levelup";
+    this.input.resetJoystick();
+    const choices = this.progressionSystem.generateLevelUpChoices(this.run.player);
+    this.levelUpModal.render(this.run.level, choices, (choice) => {
+      this.progressionSystem.applyChoice(choice, this.run, this.storage);
+      this.hudRenderer.update(this.run, this.storage.getCurrency(), this.enemies);
+      this.openNextLevelUpModal();
+    });
+    this.screenManager.showScreen("levelup");
+  }
+
+  finishRun(outcome) {
+    if (!this.run) return;
+    // 임시 저장 반영(결과 화면은 다음 단계에서 연결)
+    this.storage.data.currency += this.run.earnedCurrency;
+    this.storage.save();
+    this.quitToMenu();
   }
 
   update(dt) {
@@ -135,6 +181,8 @@ export class Game {
 
     const player = this.run.player;
     this.run.elapsed += dt;
+    this.hudRenderer.tickBanner(dt);
+
     if (this.shakeTimer > 0) {
       this.shakeTimer = Math.max(0, this.shakeTimer - dt);
     }
@@ -143,8 +191,10 @@ export class Game {
     player.update(dt, this.input.getMoveVector());
     this.camera.follow(player.x, player.y);
 
-    // 2. 적 생성 및 추적/패턴 AI
-    this.spawnSystem.update(dt, this.run.elapsed, player, this.enemies);
+    // 2. 적 생성, 웨이브 및 보스 타임라인
+    this.spawnSystem.update(dt, this.run.elapsed, player, this.enemies, (msg, type) => {
+      this.hudRenderer.showBanner(msg, type);
+    });
 
     const enemyCallbacks = {
       spawnEnemyProjectile: (x, y, angle, speed, damage, color, radius = 6) => {
@@ -178,7 +228,7 @@ export class Game {
       enemy.update(dt, player, enemyCallbacks);
     }
 
-    // 3. 자동 공격 및 투사체/장판/충돌 판정
+    // 3. 자동 공격 및 판정
     this.combatSystem.updateWeapons(
       dt,
       player,
@@ -199,11 +249,18 @@ export class Game {
       }
     );
 
-    // 4. 적 사망 정리 및 이펙트 갱신
+    // 4. 적 사망 처리 및 아이템 드롭
+    let finalBossKilled = false;
     const aliveEnemies = [];
     for (const enemy of this.enemies) {
       if (enemy.dead) {
         this.run.kills += 1;
+        if (enemy.category === "boss") {
+          this.run.earnedCurrency += enemy.def.currencyAmount || 80;
+          finalBossKilled = true;
+        } else {
+          this.dropSystem.spawnEnemyDrops(enemy, this.pickups, this.storage.data.unlockedWeapons);
+        }
       } else {
         aliveEnemies.push(enemy);
       }
@@ -212,34 +269,39 @@ export class Game {
     this.projectiles = this.projectiles.filter((p) => !p.dead);
     this.groundZones = this.groundZones.filter((z) => !z.dead);
 
+    if (finalBossKilled) {
+      this.finishRun("clear");
+      return;
+    }
+
+    // 5. 바닥 아이템 자석 및 자동 획득
+    const stats = player.computeStats();
+    for (const item of this.pickups) {
+      const collected = item.update(dt, player, stats.pickupRange);
+      if (collected) {
+        this.dropSystem.collectPickup(
+          item,
+          this.run,
+          this.storage,
+          this.effects,
+          () => this.checkLevelUpQueue()
+        );
+      }
+    }
+    this.pickups = this.pickups.filter((p) => !p.dead);
+
+    // 6. 이펙트 갱신
     for (const fx of this.effects) {
       fx.update(dt);
     }
     this.effects = this.effects.filter((fx) => !fx.dead);
 
     if (player.hp <= 0) {
-      this.quitToMenu();
+      this.finishRun("death");
       return;
     }
 
-    this.updateHud();
-  }
-
-  updateHud() {
-    if (!this.run) {
-      return;
-    }
-    const { player, elapsed, kills, level, xp, xpToNext } = this.run;
-    const hpPercent = clamp((player.hp / player.maxHp) * 100, 0, 100);
-    const xpPercent = clamp((xp / xpToNext) * 100, 0, 100);
-
-    this.hudRefs.hpFill.style.width = `${hpPercent}%`;
-    this.hudRefs.hpText.textContent = `${Math.ceil(player.hp)} / ${player.maxHp}`;
-    this.hudRefs.xpFill.style.width = `${xpPercent}%`;
-    this.hudRefs.level.textContent = `LV ${level}`;
-    this.hudRefs.timer.textContent = formatTime(elapsed);
-    this.hudRefs.kills.textContent = String(kills);
-    this.hudRefs.currency.textContent = String(this.storage.getCurrency() + this.run.earnedCurrency);
+    this.hudRenderer.update(this.run, this.storage.getCurrency(), this.enemies);
   }
 
   render() {

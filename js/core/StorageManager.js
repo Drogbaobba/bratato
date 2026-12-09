@@ -81,4 +81,15 @@ export class StorageManager {
   getCurrency() {
     return this.data.currency;
   }
+
+  recordDiscovery(kind, id) {
+    const key = kind === "weapon" ? "unlockedWeapons" : "unlockedPassives";
+    if (!Array.isArray(this.data[key])) {
+      this.data[key] = [];
+    }
+    if (!this.data[key].includes(id)) {
+      this.data[key].push(id);
+      this.save();
+    }
+  }
 }
