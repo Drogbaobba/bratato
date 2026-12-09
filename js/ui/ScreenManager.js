@@ -3,8 +3,10 @@ export class ScreenManager {
     this.screens = {
       menu: document.getElementById("screen-menu"),
       character: document.getElementById("screen-character"),
+      upgrades: document.getElementById("screen-upgrades"),
       levelup: document.getElementById("screen-levelup"),
-      pause: document.getElementById("screen-pause")
+      pause: document.getElementById("screen-pause"),
+      result: document.getElementById("screen-result")
     };
     this.hud = document.getElementById("hud");
   }
@@ -17,7 +19,7 @@ export class ScreenManager {
       return;
     }
 
-    if (name === "pause" || name === "levelup") {
+    if (name === "pause" || name === "levelup" || name === "result") {
       this.hud.classList.remove("hidden");
       this.screens[name]?.classList.add("active");
       return;

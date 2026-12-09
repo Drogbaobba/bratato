@@ -1,5 +1,7 @@
 import { CONFIG } from "../data/config.js";
 import { getCharacterById } from "../data/characters.js";
+import { getPassiveById } from "../data/passives.js";
+import { getWeaponById } from "../data/weapons.js";
 import { RingEffect } from "../entities/Effect.js";
 import { Player } from "../entities/Player.js";
 import { Projectile } from "../entities/Projectile.js";
@@ -10,16 +12,18 @@ import { RenderSystem } from "../systems/RenderSystem.js";
 import { SpawnSystem } from "../systems/SpawnSystem.js";
 import { HudRenderer } from "../ui/HudRenderer.js";
 import { LevelUpModal } from "../ui/LevelUpModal.js";
-import { circlesOverlap } from "../utils/math.js";
+import { circlesOverlap, formatTime } from "../utils/math.js";
 import { Camera } from "./Camera.js";
 
 export class Game {
-  constructor({ canvas, input, storage, screenManager }) {
+  constructor({ canvas, input, storage, screenManager, sound, onRunFinished }) {
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d");
     this.input = input;
     this.storage = storage;
     this.screenManager = screenManager;
+    this.sound = sound;
+    this.onRunFinished = onRunFinished;
 
     this.camera = new Camera(
       CONFIG.CANVAS_WIDTH,
@@ -77,7 +81,10 @@ export class Game {
     this.spawnSystem.reset();
     this.combatSystem.reset();
 
-    const player = new Player(character, {});
+    const permBonuses = this.storage.getPermanentBonuses();
+    const player = new Player(character, permBonuses);
+    this.storage.recordDiscovery("weapon", character.startingWeaponId);
+
     this.run = {
       elapsed: 0,
       kills: 0,
@@ -143,6 +150,7 @@ export class Game {
     }
 
     if (this.pendingLevelUps > 0 && this.state === "playing") {
+      this.sound?.play("levelup");
       this.openNextLevelUpModal();
     }
   }
@@ -168,10 +176,78 @@ export class Game {
 
   finishRun(outcome) {
     if (!this.run) return;
-    // 임시 저장 반영(결과 화면은 다음 단계에서 연결)
-    this.storage.data.currency += this.run.earnedCurrency;
-    this.storage.save();
-    this.quitToMenu();
+
+    const cleared = outcome === "clear";
+    const summary = {
+      cleared,
+      characterId: this.selectedCharacterId,
+      elapsed: this.run.elapsed,
+      kills: this.run.kills,
+      level: this.run.level,
+      earnedCurrency: this.run.earnedCurrency,
+      weapons: this.run.player.weapons.map((w) => ({
+        name: getWeaponById(w.id)?.name || w.id,
+        level: w.level
+      })),
+      passives: this.run.player.passives.map((p) => ({
+        name: getPassiveById(p.id)?.name || p.id,
+        level: p.level
+      }))
+    };
+
+    const newAchievements = this.storage.recordRunResult(summary);
+
+    // 현재 판 상태 초기화 (영구 재화는 저장됨)
+    this.run = null;
+    this.enemies = [];
+    this.projectiles = [];
+    this.groundZones = [];
+    this.pickups = [];
+    this.effects = [];
+    this.pendingLevelUps = 0;
+    this.state = "result";
+    this.input.resetJoystick();
+
+    this.renderResultScreen(summary, newAchievements);
+    this.screenManager.showScreen("result");
+    if (this.onRunFinished) {
+      this.onRunFinished();
+    }
+  }
+
+  renderResultScreen(summary, newAchievements) {
+    const eyebrow = document.getElementById("result-eyebrow");
+    const title = document.getElementById("result-title");
+    const subtitle = document.getElementById("result-subtitle");
+
+    if (summary.cleared) {
+      eyebrow.textContent = "MISSION COMPLETE";
+      title.textContent = "최종 생존 클리어!";
+      title.className = "result-title clear";
+      subtitle.textContent = "통제국 최종 병기를 격파하고 마지막 교대를 완수했습니다.";
+    } else {
+      eyebrow.textContent = "SHIFT ENDED";
+      title.textContent = "생존 실패";
+      title.className = "result-title death";
+      subtitle.textContent = "체력이 0이 되어 쓰러졌습니다. 획득한 영구 재화는 유지됩니다.";
+    }
+
+    document.getElementById("result-time").textContent = formatTime(summary.elapsed);
+    document.getElementById("result-kills").textContent = String(summary.kills);
+    document.getElementById("result-level").textContent = `LV ${summary.level}`;
+    document.getElementById("result-currency").textContent = `+${summary.earnedCurrency}`;
+
+    const weaponsText = summary.weapons.map((w) => `${w.name}(Lv.${w.level})`).join(", ") || "없음";
+    const passivesText = summary.passives.map((p) => `${p.name}(Lv.${p.level})`).join(", ") || "없음";
+    document.getElementById("result-gear-summary").textContent =
+      `보유 무기: ${weaponsText}  |  보유 패시브: ${passivesText}`;
+
+    const achEl = document.getElementById("result-achievements");
+    if (newAchievements.length > 0) {
+      achEl.textContent = `새 업적 달성: ${newAchievements.map((a) => `${a.name}(+${a.reward} 재화)`).join(", ")}`;
+    } else {
+      achEl.textContent = "";
+    }
   }
 
   update(dt) {
@@ -218,6 +294,7 @@ export class Game {
           const dealt = player.takeDamage(damage);
           if (dealt > 0) {
             this.combatSystem.spawnHitEffects(this.effects, player.x, player.y, dealt, "#ef476f", true);
+            this.sound?.play("hurt");
             this.shakeTimer = 0.2;
           }
         }
@@ -235,7 +312,8 @@ export class Game {
       this.enemies,
       this.projectiles,
       this.groundZones,
-      this.effects
+      this.effects,
+      (sfx) => this.sound?.play(sfx)
     );
     this.combatSystem.updateProjectilesAndZones(
       dt,
@@ -245,6 +323,7 @@ export class Game {
       this.groundZones,
       this.effects,
       () => {
+        this.sound?.play("hurt");
         this.shakeTimer = 0.16;
       }
     );
@@ -284,7 +363,8 @@ export class Game {
           this.run,
           this.storage,
           this.effects,
-          () => this.checkLevelUpQueue()
+          () => this.checkLevelUpQueue(),
+          (sfx) => this.sound?.play(sfx)
         );
       }
     }
